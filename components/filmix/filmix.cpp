@@ -61,9 +61,9 @@ class FilmixCard : public tessera::Card {
     width_ = context.width;
     height_ = context.height;
     // Filmix dark media-player skin. Keep all geometry relative to the panel size.
-    lv_obj_set_style_bg_color(parent_, lv_color_hex(0x090F1B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(parent_, lv_color_hex(0x080C16), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(parent_, 255, LV_PART_MAIN);
-    result_step_ = ui::px(42);
+    result_step_ = ui::px(46);
     header_ = make_label(Font::TITLE, 0, 0);
     note_ = make_label(Font::BODY, 0, ui::line_height(Font::TITLE) + ui::px(4));
     query_label_ = make_label(Font::BODY_LARGE, 0, ui::px(50));
@@ -79,33 +79,33 @@ class FilmixCard : public tessera::Card {
     device_ = make_label(Font::BODY_LARGE, 0, ui::px(142));
     action_ = make_label(Font::TITLE, 0, ui::px(190));
     for (int i = 0; i < MAX_RESULTS; ++i) {
-      result_rows_[i] = make_label(Font::BODY_LARGE, 0, ui::px(58 + i * 42));
+      result_rows_[i] = make_label(Font::BODY_LARGE, 0, ui::px(70 + i * 46));
       style_surface(result_rows_[i], lv_color_hex(0x17243A), lv_color_hex(0x34445F), ui::px(12));
-      lv_obj_set_height(result_rows_[i], ui::px(36));
+      lv_obj_set_height(result_rows_[i], ui::px(40));
     }
-    style_surface(header_, lv_color_hex(0x1B2940), lv_color_hex(0xE7354B), ui::px(11));
-    style_surface(note_, lv_color_hex(0x111C2E), lv_color_hex(0x263650), ui::px(8));
-    style_surface(query_label_, lv_color_hex(0x17243A), lv_color_hex(0xE7354B), ui::px(10));
-    style_surface(keyboard_, lv_color_hex(0x111C2E), lv_color_hex(0x34445F), ui::px(10));
-    style_surface(voice_, lv_color_hex(0x17243A), lv_color_hex(0x34445F), ui::px(10));
-    style_surface(season_, lv_color_hex(0x17243A), lv_color_hex(0x34445F), ui::px(10));
-    style_surface(episode_, lv_color_hex(0x17243A), lv_color_hex(0x34445F), ui::px(10));
-    style_surface(quality_, lv_color_hex(0x17243A), lv_color_hex(0x34445F), ui::px(10));
-    style_surface(device_, lv_color_hex(0x17243A), lv_color_hex(0x34445F), ui::px(10));
-    style_surface(action_, lv_color_hex(0xE7354B), lv_color_hex(0xFF6878), ui::px(12));
-    lv_obj_set_height(header_, ui::px(42));
+    style_surface(header_, lv_color_hex(0x18253B), lv_color_hex(0xE84B60), ui::px(14));
+    style_surface(note_, lv_color_hex(0x101A2A), lv_color_hex(0x2A3A54), ui::px(10));
+    style_surface(query_label_, lv_color_hex(0x17243A), lv_color_hex(0xE84B60), ui::px(12));
+    style_surface(keyboard_, lv_color_hex(0x101827), lv_color_hex(0x35445E), ui::px(14));
+    style_surface(voice_, lv_color_hex(0x17243A), lv_color_hex(0x35445E), ui::px(12));
+    style_surface(season_, lv_color_hex(0x17243A), lv_color_hex(0x35445E), ui::px(12));
+    style_surface(episode_, lv_color_hex(0x17243A), lv_color_hex(0x35445E), ui::px(12));
+    style_surface(quality_, lv_color_hex(0x17243A), lv_color_hex(0x35445E), ui::px(12));
+    style_surface(device_, lv_color_hex(0x17243A), lv_color_hex(0x35445E), ui::px(12));
+    style_surface(action_, lv_color_hex(0xE7354B), lv_color_hex(0xFF7182), ui::px(14));
+    lv_obj_set_height(header_, ui::px(44));
     lv_obj_set_style_text_letter_space(header_, ui::px(1), 0);
     lv_obj_set_height(note_, ui::px(28));
     lv_obj_set_height(query_label_, ui::px(34));
     lv_obj_set_height(keyboard_, std::max(ui::px(80), height_ - ui::px(94)));
     lv_obj_set_style_text_align(keyboard_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_letter_space(keyboard_, ui::px(1), 0);
+    lv_obj_set_style_text_letter_space(keyboard_, ui::px(2), 0);
     lv_obj_set_height(voice_, ui::px(36));
     lv_obj_set_height(season_, ui::px(36));
     lv_obj_set_height(episode_, ui::px(36));
     lv_obj_set_height(quality_, ui::px(36));
     lv_obj_set_height(device_, ui::px(36));
-    lv_obj_set_height(action_, ui::px(40));
+    lv_obj_set_height(action_, ui::px(44));
 
     on_theme();
     plugin_->open_card_ = this;
@@ -141,7 +141,7 @@ class FilmixCard : public tessera::Card {
       return;
     }
     if (page_ == Page::RESULTS) {
-      const int row = (point.y - ui::px(58)) / std::max(1, result_step_);
+      const int row = (point.y - ui::px(70)) / std::max(1, result_step_);
       if (row >= 0 && row < static_cast<int>(results_.size())) choose_result(row);
       return;
     }
