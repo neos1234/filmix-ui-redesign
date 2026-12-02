@@ -1,4 +1,4 @@
-name: Validate Filmix and Tessera plugin
+name: Validate and build Filmix and Tessera plugin
 
 on:
   push:
