@@ -21,7 +21,7 @@ Install the Tessera Filmix add-on from this repository and configure its Filmix 
 
 1. Open **HACS → Integrations**.
 2. Open the menu in the upper-right corner and choose **Custom repositories**.
-3. Add `https://github.com/neos1234/tessera-filmix` and select category **Integration**.
+3. Add `https://github.com/neos1234/filmix-ui-redesign` and select category **Integration**.
 4. Find **Filmix DLNA** in HACS and install it.
 5. Restart Home Assistant.
 
@@ -35,7 +35,7 @@ If HACS does not show the integration immediately, reload the HACS integrations 
 
 ### 4. Install the Tessera plugin
 
-In Tessera open **Plugins → Add with a link** and add `https://github.com/neos1234/tessera-filmix`. Install the Filmix plugin on the screen, build the firmware, then add the Filmix tile to a page.
+In Tessera open **Plugins → Add with a link** and add `https://github.com/neos1234/filmix-ui-redesign`. Install the Filmix plugin on the screen, build the firmware, then add the Filmix tile to a page.
 
 The API key is stored by Home Assistant in the integration config entry. It is not compiled into the screen firmware and is never sent to Filmix.
 ## Use
