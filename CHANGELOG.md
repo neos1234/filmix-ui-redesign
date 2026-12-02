@@ -4,7 +4,6 @@
 - Apply the JC4880P443 portrait layout to the Tessera plugin source, with larger result rows and aligned keyboard touch areas.
 - Use Tessera theme color roles so the screen styling follows the active display theme.
 
-# Changelog
 
 ## 0.1.18 - 2026-12-02
 - Stop sending long proxy URLs through the Tessera response channel; resolve the selected movie stream in the add-on when Play is pressed.
