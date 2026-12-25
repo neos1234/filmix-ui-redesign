@@ -40,5 +40,6 @@ EOF
 esphome compile filmix-check.yaml
 # A build must include our native component, not just the base display.
 test -n "$(find . -type f -path '*/filmix/filmix.cpp' -print -quit)"
-test -n "$(find . -type f -name 'firmware.bin' -size +0c -print -quit)"
+test -n "$(find . -type f -name 'firmware.ota.bin' -size +0c -print -quit)"
+test -n "$(find . -type f -name 'firmware.factory.bin' -size +0c -print -quit)"
 echo "JC4880P443 portrait, ESP32-P4 v1.3, RU, Filmix: compile passed"
