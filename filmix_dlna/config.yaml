@@ -1,5 +1,5 @@
 name: Tessera Filmix DLNA
-version: "0.4.30"
+version: "0.4.31"
 slug: tessera_filmix_dlna
 description: Filmix catalogue and DLNA playback service for Tessera
 url: https://github.com/neos1234/filmix-ui-redesign
@@ -11,7 +11,7 @@ startup: application
 boot: auto
 init: false
 host_network: true
-homeassistant_api: false
+homeassistant_api: true
 hassio_api: false
 ingress: true
 ingress_port: 8099

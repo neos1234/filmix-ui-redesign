@@ -132,6 +132,9 @@ class FilmixClient:
                 resolved.get("mimeType", "video/mp4"),
                 source_url.split("/", 3)[2] if "://" in source_url else "<invalid>",
             )
+            playback_url = resolved.get("playbackUrl")
+            if not playback_url:
+                raise HomeAssistantError("Filmix add-on did not return a proxied playback URL")
             renderer_id = (
                 data.get("renderer_id")
                 or data.get("device_id")
@@ -143,7 +146,7 @@ class FilmixClient:
                     "No DLNA renderer ID received; update the Tessera Filmix component and select the TV again"
                 )
             _LOGGER.info(
-                "Filmix playback step 3/3: sending original source URL directly to DLNA renderer; renderer_id=%s",
+                "Filmix playback step 3/3: sending proxied playback URL to DLNA renderer; renderer_id=%s",
                 renderer_id,
             )
             played = await self.request(
@@ -151,7 +154,7 @@ class FilmixClient:
                 "/api/dlna/play",
                 payload={
                     "deviceId": renderer_id,
-                    "mediaUrl": source_url,
+                    "mediaUrl": playback_url,
                     "title": resolved.get("title", "Filmix"),
                     "mimeType": resolved.get("mimeType", "video/mp4"),
                 },
