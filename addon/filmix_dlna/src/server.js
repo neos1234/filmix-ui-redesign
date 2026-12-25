@@ -14,7 +14,7 @@ const port = Number(process.env.PORT || 8099);
 const logLevel = process.env.LOG_LEVEL || "info";
 const renderers = new Map();
 const filmixStreams = new Map();
-const FILMIX_STREAM_TTL_MS = 30 * 60 * 1000;
+const FILMIX_STREAM_TTL_MS = 12 * 60 * 60 * 1000;
 let activeRendererId = null;
 
 const proxyUrl = String(process.env.HTTP_PROXY_URL || "").trim();
@@ -32,6 +32,12 @@ const upstreamFetch = (url, options = {}) => fetch(url, {
   ...options,
   ...(proxyAgent ? { dispatcher: proxyAgent } : {})
 });
+function createPlaybackUrl(req, mediaUrl, referer) {
+  pruneExpiredFilmixStreams();
+  const token = randomBytes(32).toString("hex");
+  filmixStreams.set(token, { mediaUrl, referer, mimeType: inferMimeType(mediaUrl), expiresAt: Date.now() + FILMIX_STREAM_TTL_MS });
+  return publicBaseUrl(req) + "/api/filmix/stream/" + token;
+}
 const filmixAuth = new FilmixAuthClient({
   baseUrl: process.env.FILMIX_BASE_URL || "https://filmix.gg",
   login: process.env.FILMIX_LOGIN,
@@ -365,7 +371,8 @@ app.post("/api/filmix/play-episode", async (req, res) => {
       episode,
       quality: selected.variant.quality,
       mimeType: inferMimeType(selected.variant.url),
-      sourceUrl: selected.variant.url
+      sourceUrl: selected.variant.url,
+      playbackUrl: createPlaybackUrl(req, selected.variant.url, pageUrl)
     });
   } catch (error) {
     log("Filmix episode source resolution failed:", error.message);
@@ -407,7 +414,7 @@ async function resolveMovieHandler(req, res) {
     log("Filmix variant selected: translation=" + selected.candidate.translationName +
       "; quality=" + selected.variant.quality + "; mime_type=" + inferMimeType(selected.variant.url));
     log("Filmix source video URL resolved by add-on: " + selected.variant.url);
-    log("Filmix original source URL selected for direct DLNA playback: " + selected.variant.url);
+    log("Filmix original source URL selected for proxied DLNA playback: " + selected.variant.url);
     log("Filmix direct source ready: host=" + new URL(selected.variant.url).host +
       "; quality=" + selected.variant.quality +
       "; translation=" + selected.candidate.translationName +
@@ -420,7 +427,8 @@ async function resolveMovieHandler(req, res) {
       translation: selected.candidate.translationName,
       quality: selected.variant.quality,
       mimeType: inferMimeType(selected.variant.url),
-      sourceUrl: selected.variant.url
+      sourceUrl: selected.variant.url,
+      playbackUrl: createPlaybackUrl(req, selected.variant.url, pageUrl)
     });
   } catch (error) {
     log("Filmix source resolution failed after " + (Date.now() - startedAt) + "ms:", error.stack || error.message);
@@ -509,8 +517,20 @@ app.post("/api/dlna/discover", async (_req, res) => {
 });
 
 app.post("/api/dlna/play", async (req, res) => {
-  const { deviceId, mediaUrl, title, mimeType } = req.body || {};
-  if (!deviceId || !mediaUrl) return res.status(400).json({ error: "deviceId and mediaUrl are required" });
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const { deviceId, mediaUrl, title, mimeType } = body;
+  log("DLNA play request received: content_type=" + (req.get("content-type") || "<none>") +
+    "; body_type=" + typeof req.body +
+    "; body_keys=" + Object.keys(body).join(",") +
+    "; device_id_present=" + Boolean(deviceId) +
+    "; media_url_length=" + String(mediaUrl || "").length);
+  if (!deviceId || !mediaUrl) {
+    return res.status(400).json({
+      error: "deviceId and mediaUrl are required",
+      receivedKeys: Object.keys(body),
+      contentType: req.get("content-type") || ""
+    });
+  }
   let parsed;
   try { parsed = new URL(mediaUrl); } catch {
     return res.status(400).json({ error: "mediaUrl must be an absolute URL" });
