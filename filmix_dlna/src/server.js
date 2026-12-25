@@ -17,54 +17,21 @@ const filmixStreams = new Map();
 const FILMIX_STREAM_TTL_MS = 12 * 60 * 60 * 1000;
 let activeRendererId = null;
 
+const proxyUrl = String(process.env.HTTP_PROXY_URL || "").trim();
 let proxyAgent = null;
-let currentProxy = "";
-let checkedAt = 0;
-let pendingProxy;
-async function refreshProxy(force = false) {
-  if (!force && proxyAgent && Date.now() - checkedAt < 5000) return proxyAgent;
-  if (pendingProxy) return pendingProxy;
-  pendingProxy = (async () => {
-    const token = process.env.SUPERVISOR_TOKEN;
-    if (!token) throw new Error("Supervisor token required for HA proxy sensor");
-    const response = await fetch("http://supervisor/core/api/states/sensor.bosch_working_proxy", {
-      headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(8000)
-    });
-    if (!response.ok) throw new Error("HA proxy sensor HTTP " + response.status);
-    const state = await response.json();
-    let parsed;
-    for (const value of [state.attributes?.working_proxy, state.state]) {
-      try {
-        const candidate = new URL(String(value || "").trim());
-        if (candidate.protocol === "http:" && candidate.hostname && candidate.pathname === "/" &&
-            !candidate.search && !candidate.hash && !candidate.username && !candidate.password) {
-          parsed = candidate; break;
-        }
-      } catch {}
-    }
-    if (!parsed) throw new Error("HA proxy sensor has no valid HTTP proxy");
-    if (parsed.href !== currentProxy) {
-      const previous = proxyAgent;
-      proxyAgent = new ProxyAgent(parsed.href);
-      currentProxy = parsed.href;
-      if (previous) previous.close().catch(() => {});
-      log("HA working proxy changed: " + currentProxy);
-    }
-    checkedAt = Date.now();
-    return proxyAgent;
-  })();
-  try { return await pendingProxy; } finally { pendingProxy = null; }
-}
-async function upstreamFetch(url, options = {}) {
-  const agent = await refreshProxy();
-  try {
-    return await fetch(url, { ...options, dispatcher: agent });
-  } catch (error) {
-    if (options.signal?.aborted || !["GET", "HEAD"].includes(String(options.method || "GET").toUpperCase())) throw error;
-    const updated = await refreshProxy(true);
-    return fetch(url, { ...options, dispatcher: updated });
+if (proxyUrl) {
+  const parsedProxy = new URL(proxyUrl);
+  if (parsedProxy.protocol !== "http:" || !parsedProxy.hostname || parsedProxy.pathname !== "/" ||
+      parsedProxy.search || parsedProxy.hash) {
+    throw new Error("HTTP proxy must be an HTTP URL such as http://192.168.1.139:10808");
   }
+  proxyAgent = new ProxyAgent(proxyUrl);
+  log("HTTP proxy enabled for Filmix and media upstream requests");
 }
+const upstreamFetch = (url, options = {}) => fetch(url, {
+  ...options,
+  ...(proxyAgent ? { dispatcher: proxyAgent } : {})
+});
 function createPlaybackUrl(req, mediaUrl, referer) {
   pruneExpiredFilmixStreams();
   const token = randomBytes(32).toString("hex");
