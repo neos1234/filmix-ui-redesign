@@ -1,10 +1,14 @@
 # Filmix for Tessera
 
-Browse Filmix from a Tessera screen and send playback to a DLNA television or projector. The screen does not open Filmix or decode the video: Home Assistant handles Filmix authentication and source resolution, then the local add-on proxies the media stream to the selected DLNA renderer.
+[Описание и установка](../PROJECT.md) · [Требования к JC4880P443](../REQUIREMENTS.md) · [Проверка 0.1.19](../docs/CHECK-0.1.19.md)
+
+Search Filmix on a Tessera touch panel, choose a movie or an episode, and play it on a DLNA television or projector. The Home Assistant integration asks the add-on for the selected video URL. The add-on sends that URL to the renderer, which fetches the media directly from the video host.
+
+> **Beta for the JC4880P443 portrait display (480 × 800).** Version 0.1.19 is present in the source. The [build review](../docs/CHECK-0.1.19.md) lists C++ issues to resolve before installing it on a screen.
 
 ## Requirements
 
-- Tessera with plugin support and a board profile that builds successfully with the current plugin API.
+- Tessera with support for the plugin API declared in the [manifest](tessera-plugin.yaml) and a board profile matching your device.
 - The Tessera Filmix add-on from this repository, running on Home Assistant OS with host networking.
 - The custom Home Assistant integration in `custom_components/filmix_dlna`.
 - A Filmix account configured in the add-on options.
@@ -13,22 +17,22 @@ Browse Filmix from a Tessera screen and send playback to a DLNA television or pr
 
 ## Set up
 
-1. Install the Tessera Filmix add-on and set its Filmix login/password, API key and `public_base_url`.
+1. Install the Tessera Filmix DLNA add-on from [the repository root](../README.md). Set the Filmix credentials and API key, then set or clear the HTTP proxy for your network.
 2. Copy `custom_components/filmix_dlna` into `/config/custom_components/filmix_dlna` and restart Home Assistant.
-3. Add the **Filmix DLNA** integration from Settings → Devices & services. Enter the add-on URL (for example `http://192.168.1.20:8099`) and the same API key configured in the add-on.
+3. Add the **Filmix DLNA** integration from Settings → Devices & services. Enter the add-on URL (for example `http://<HA-LAN-address>:8099`) and the same API key configured in the add-on.
 4. In Tessera open Plugins → Add with a link and add `https://github.com/neos1234/filmix-ui-redesign`.
-5. Install the Filmix plugin on the screen, build the firmware, then add the Filmix tile to a page.
+5. Select the target screen and the Filmix plugin. Once the build issues are resolved, build and install the firmware, then add the Filmix tile to a page.
 
 The API key is stored by Home Assistant in the integration config entry. It is not compiled into the screen firmware and is never sent to Filmix.
 
 ## Use
 
-Tap the Filmix tile. Search with the Russian or English on-screen keyboard, choose a movie or series, cycle through voice translation, season/episode (for series), quality and discovered DLNA renderers, then tap Play. If no TV is found, tap the TV row to retry DLNA discovery. After playback starts, use the Pause, Resume and Stop rows on the screen. Choosing New Search clears the previous query. The integration calls the add-on through the local network. Filmix requests and upstream media use the configured HTTP proxy; SSDP, UPnP and the TV's connection to the local stream remain on the LAN.
+Tap the Filmix tile. Search with the Russian or English on-screen keyboard, choose a movie or series, cycle through voice translation, season/episode (for series), quality and discovered DLNA renderers, then tap Play. If no TV is found, tap the TV row to retry DLNA discovery. After playback starts, use the Pause, Resume and Stop rows on the screen. Choosing New Search clears the previous query. The integration calls the add-on through the local network. The add-on can use an HTTP proxy for Filmix requests. SSDP and UPnP control stay on the LAN. The renderer needs its own access to the video host.
 
 ## Privacy
 
-Filmix receives requests needed to authenticate the account, search titles and resolve playback sources. The selected video host receives the media requests made by the add-on. The Tessera screen itself sends commands only to Home Assistant; the API key remains in Home Assistant. The DLNA renderer receives a temporary local playback URL and does not receive Filmix cookies.
+The add-on uses the configured Filmix account for sign-in, search and source resolution. The integration keeps the add-on API key outside screen firmware. If entered in the web panel, the key is stored in the current tab’s session storage. The renderer receives the selected media URL without the Filmix session cookies. The add-on logs full video URLs at info, debug and trace levels. Remove sensitive URLs, API keys, passwords and cookies before sharing logs.
 
 ## Limitations
 
-This is an early beta. Movie and series selection, voice/quality selection and transport controls are implemented. Actual Filmix account compatibility, renderer behaviour and the complete firmware build still need testing on the target hardware. The Tessera plugin has not yet been built on the JC4880P443C hardware; actual screen support depends on the board profile available in your Tessera installation.
+The display plugin includes movie and episode selection, DLNA discovery and transport controls. The web panel supports diagnostics, search and device discovery. Playback from the target panel still requires a successful firmware build and a test with a real renderer. See the [acceptance scenarios](../REQUIREMENTS.md).

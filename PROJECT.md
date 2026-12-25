@@ -1,95 +1,102 @@
-# Tessera Filmix DLNA
+# Filmix для Tessera
 
-Filmix catalogue and DLNA playback service for Tessera touch panels, packaged as a Home Assistant OS add-on.
+[Требования к интерфейсу и проверка на панели](REQUIREMENTS.md) · [Результаты проверки 0.1.19](docs/CHECK-0.1.19.md) · [Setup in English](README.md)
 
-## Target setup
+Filmix превращает настенную панель Tessera в пульт для просмотра фильмов и сериалов. Пользователь вводит название, выбирает озвучку, качество и телевизор. Для сериала он дополнительно выбирает сезон и серию. Видео воспроизводит телевизор или проектор. На панели остаются кнопки управления.
 
-- Home Assistant OS on Raspberry Pi
-- TV / projector and Home Assistant on the same LAN
-- Tessera panel (JC4880P443C) as the touch-screen remote
-- Filmix API integration based on https://github.com/Alexandr-Kravchuk/filmix
+Целевая панель — Guition **JC4880P443**, 4,3″, ESP32-P4, сенсорный экран **480 × 800** в портретной ориентации. Имя экрана для проверки — `sp2`. Оно задаётся в Tessera. Плагин можно установить на экран с другим именем.
 
-## Architecture
+Работа над этим дизайном ведётся в [neos1234/filmix-ui-redesign](https://github.com/neos1234/filmix-ui-redesign), непосредственно в `main`. Для установки используется ссылка на корень репозитория.
 
-Tessera UI -> local HTTP API -> Filmix provider -> local media proxy -> UPnP/DLNA renderer.
+## Как проходит запуск
 
-The add-on runs with host networking so SSDP multicast discovery can reach TVs and projectors on the LAN. The renderer fetches the media URL; the Tessera panel does not decode video.
+Например, для второй серии первого сезона пользователь выбирает нужную озвучку, S1E2, 720p и телевизор в комнате. Панель отправляет только выбранные параметры, адрес страницы и идентификатор телевизора. Полный адрес видео появляется на стороне дополнения при запуске.
 
-## DLNA control API
+```mermaid
+sequenceDiagram
+    participant P as Панель Tessera
+    participant H as Интеграция HA
+    participant A as Дополнение Filmix
+    participant F as Filmix
+    participant T as Телевизор
+    participant C as Сервер видео
+    P->>H: play_episode, выбор и renderer_id
+    H->>A: POST /api/filmix/play-episode
+    A->>F: Получить варианты для серии
+    F-->>A: Данные для выбора потока
+    A-->>H: sourceUrl, title, mimeType
+    H->>A: POST /api/dlna/play с deviceId и mediaUrl
+    A->>T: SetAVTransportURI, затем Play
+    T->>C: Запросить видео по прямой ссылке
+    C-->>T: Видео
+```
 
-All endpoints below except `/api/health` require the configured API key in the `X-API-Key` header (or `Authorization: Bearer ...`).
+Для фильма используется `play_movie` и `POST /api/filmix/resolve`. Передача команды `Play` ещё не подтверждает, что телевизор смог открыть поток. При проверке нужен реальный старт изображения и звука на выбранном устройстве.
 
-- `POST /api/dlna/discover` — start SSDP discovery.
-- `GET /api/dlna/devices` — list discovered renderers and AVTransport support.
-- `POST /api/dlna/play` — body: `{ "deviceId": "...", "mediaUrl": "http://...", "title": "...", "mimeType": "video/mp4" }`; sends `SetAVTransportURI` and then `Play`.
-- `POST /api/dlna/pause` — body: `{ "deviceId": "..." }` (deviceId optional when a session is active).
-- `POST /api/dlna/resume` — resumes playback.
-- `POST /api/dlna/stop` — stops playback.
-- `GET /api/dlna/status?deviceId=...` — reads UPnP transport state.
+## Что установить
 
-The controller fetches each renderer's UPnP device description from its LAN address and discovers its AVTransport control URL. SSDP and TV control traffic stay on the local network; the HTTP proxy is used only for Filmix and upstream media HTTP requests. The media URL must be reachable by the TV itself (not merely by the Tessera panel).
+| Часть | Где находится | Назначение |
+| --- | --- | --- |
+| Дополнение Home Assistant OS | [filmix_dlna](filmix_dlna/) | Работает на хосте HA, например Raspberry Pi. Авторизуется в Filmix, получает каталог и варианты, находит устройства по SSDP и управляет ими через UPnP AVTransport. |
+| Интеграция Filmix DLNA | [custom_components/filmix_dlna](custom_components/filmix_dlna/) | Предоставляет действия Home Assistant, обращается к дополнению по локальному HTTP API и передаёт панели компактные ответы. |
+| Плагин Tessera | [Манифест](tessera-plugin.yaml) · [Компонент](components/filmix/) · [Переводы](translations/) | Добавляет плитку и карточку `browse`. Включается в прошивку выбранного экрана. |
+| Веб-панель | [filmix_dlna/public/index.html](filmix_dlna/public/index.html) | Открывается через Ingress. Позволяет проверить сервис, вход в Filmix, поиск и список устройств. Кнопка «Открыть» ведёт на страницу произведения. |
 
-## Filmix catalogue and playback API
+### 1. Настроить дополнение
 
-All control endpoints require the add-on API key. The media stream URL is the exception: it contains a cryptographically random, time-limited bearer token so a TV can request the video without custom headers.
+В магазине дополнений Home Assistant OS добавьте репозиторий `https://github.com/neos1234/filmix-ui-redesign`. Установите **Tessera Filmix DLNA**. Проверьте [параметры](filmix_dlna/config.yaml) перед запуском.
 
-- `GET /api/filmix/search?q=matrix` — search Filmix and return matching movie/series page URLs.
-- `GET /api/filmix/movie?url=<filmix-page-url>` — return a movie title, voice translations and quality options.
-- `GET /api/filmix/series?url=<filmix-page-url>` — return series translations, seasons, episodes and available qualities.
-- `POST /api/filmix/play` — body: `{ "url": "https://filmix.../123-title.html", "quality": "max", "translation": "..." }`; resolves a movie source and returns a local `playbackUrl`.
-- `POST /api/filmix/play-episode` — body: `{ "url": "https://filmix.../123-title.html", "season": 1, "episode": 2, "quality": "max", "translation": "..." }`; returns a local stream URL for a series episode.
-- `GET /api/filmix/stream/<token>` — streams the selected source to the renderer and forwards HTTP Range requests. Tokens expire after 30 minutes.
+| Параметр | Как использовать |
+| --- | --- |
+| `filmix_base_url`, `filmix_login`, `filmix_password` | Адрес сервиса и данные учётной записи в настройках дополнения. Сеанс хранится в памяти и создаётся заново после перезапуска. |
+| `api_key` | Задайте ключ и укажите тот же ключ в интеграции. Для веб-панели его вводят отдельно, она сохраняет его в `sessionStorage` текущей вкладки. |
+| `http_proxy` | Проверьте значение по умолчанию. В конфигурации указан адрес из частной сети. Задайте доступный HTTP-прокси или пустую строку для прямых запросов дополнения. |
+| `public_base_url` | Параметр прежней схемы с локальной трансляцией. Для прямого запуска по `sourceUrl` не требуется. |
+| `log_level` | На уровнях `info`, `debug` и `trace` журнал содержит полные ссылки на видео. Обращайтесь с ними как с данными доступа. |
 
-To start playback, pass the returned `playbackUrl` to `POST /api/dlna/play` together with the selected `deviceId` and title. The TV accesses the add-on's LAN address directly. The add-on keeps Filmix cookies server-side and does not send them to unrelated media hosts.
+Дополнение использует сеть хоста и порт `8099`. Для обнаружения телевизора нужен обмен SSDP в локальной сети. HTTP-прокси дополнения применяется к его внешним запросам за данными Filmix и плейлистами. Обнаружение устройств и команды UPnP остаются в локальной сети. Телевизор самостоятельно обращается к серверу видео, поэтому ему нужны доступ к этому серверу и поддержка формата потока.
 
-The current Filmix search uses the site's DLE search page and extracts standard Filmix movie/series links. If Filmix changes its markup or requires an anti-bot challenge, search/authentication may need adjustment. Source decoding follows the PlayerJS format used by the companion Filmix API project. Set `public_base_url` in the add-on options to the Home Assistant host LAN address and add-on port (for example `http://192.168.1.20:8099`) so the TV receives a reachable stream URL. Leave it empty only if the API request's Host header is already the direct LAN add-on address.
+### 2. Подключить интеграцию
 
-## HTTP proxy
+В HACS откройте **Интеграции → Пользовательские репозитории**, добавьте тот же адрес с типом **Integration** и установите **Filmix DLNA**. При ручной установке скопируйте каталог `custom_components/filmix_dlna` в `/config/custom_components/filmix_dlna`. Перезапустите Home Assistant.
 
-The add-on routes Filmix authentication, search, player-data requests, series playlist requests and upstream media streaming through the configured HTTP proxy. Set `http_proxy` to `http://192.168.1.139:10808`. This is an HTTP proxy URL; SOCKS5 is not used. Local SSDP multicast, UPnP control requests and the TV-to-add-on media connection remain direct on the LAN.
+Откройте **Настройки → Устройства и службы → Добавить интеграцию → Filmix DLNA**. Укажите базовый адрес дополнения вида `http://<адрес-HA>:8099` и ключ. Интеграция проверяет подключение запросом `GET /api/dlna/devices`. Пустой список устройств допустим.
 
-## Tessera screen plugin
+### 3. Подготовить экран
 
-The Tessera plugin and Home Assistant integration are included in this repository:
+В Tessera откройте **Plugins → Add with a link** и вставьте `https://github.com/neos1234/filmix-ui-redesign`. Выберите **Filmix** и экран `sp2`. Проверьте профиль [JC4880P443](https://github.com/MaxGramser/homeassistant_espscreen/blob/main/docs/JC4880P443.md) и совместимость версии API. Профиль должен соответствовать ревизии чипа.
 
-- Tessera plugin folder: [`tessera-plugin/`](https://github.com/neos1234/tessera-filmix)
-- Home Assistant integration: [`custom_components/filmix_dlna/`](https://github.com/neos1234/tessera-filmix/tree/main/custom_components/filmix_dlna)
+Перед установкой сверьтесь с [проверкой сборки](docs/CHECK-0.1.19.md). После устранения ошибок соберите прошивку в Tessera, дождитесь установки по Wi-Fi и перезагрузки экрана. Добавьте плитку Filmix в раскладку и проверьте версию плагина у конкретного экрана.
 
-Install the integration by copying `custom_components/filmix_dlna` into `/config/custom_components/filmix_dlna`, then restart Home Assistant. Add **Filmix DLNA** under Settings → Devices & services and enter the add-on URL (for example `http://192.168.1.20:8099`) plus the same API key configured in the add-on.
+## Действия Home Assistant и HTTP API
 
-In Tessera, choose Plugins → Add with a link and add:
-`https://github.com/neos1234/tessera-filmix`
+Панель вызывает два действия Home Assistant. Для поиска используется `filmix_dlna.search`, для остальных операций — `filmix_dlna.command` с полем `command`. Оба действия требуют ответ. Вызов с `command: search` также поддерживается.
 
-Install the plugin on the screen, build the firmware, then add the Filmix tile to a page. The plugin uses the Home Assistant service `filmix_dlna.command`; the API key remains in the integration and is not embedded in screen firmware.
+| Действие или команда | Запрос дополнения | Что возвращается или выполняется |
+| --- | --- | --- |
+| `filmix_dlna.search` с `query` | `GET /api/filmix/search?q=…` | До 30 совпадений от дополнения, первые 6 через интеграцию. В манифесте они отображаются в пары `title0`/`url0` … `title5`/`url5`. |
+| `movie` | `GET /api/filmix/movie?url=…` | Название, озвучки и качества. |
+| `series` | `GET /api/filmix/series?url=…` | Озвучки, сезоны, эпизоды и качества по эпизодам. |
+| `devices`, `discover` | `POST /api/dlna/discover` | Поиск устройств. Для `devices` интеграция берёт до 8 записей. `GET /api/dlna/devices` возвращает уже известные устройства. |
+| `play_movie` | `POST /api/filmix/resolve` | Выбор источника по `url`, `translation` и `quality`. Сохранён совместимый адрес `POST /api/filmix/play`. |
+| `play_episode` | `POST /api/filmix/play-episode` | Те же поля и положительные номера `season`, `episode`. |
+| Общий второй шаг запуска | `POST /api/dlna/play` | JSON с обязательными `deviceId`, `mediaUrl` и дополнительными `title`, `mimeType`. |
+| `pause`, `resume`, `stop` | `POST /api/dlna/pause`, `POST /api/dlna/resume`, `POST /api/dlna/stop` | Пауза, продолжение и остановка на указанном устройстве. |
+| `status` | `GET /api/dlna/status?deviceId=…` | Состояние, статус и скорость из `GetTransportInfo`. Позиция и длительность не возвращаются. |
 
-The first beta provides Filmix search, movie and series episode selection, voice/quality selection, DLNA renderer selection, playback and Pause/Resume/Stop controls. End-to-end hardware verification is still pending. The JC4880P443C board profile must be supported by the installed Tessera version for the firmware build to succeed.
+### Какие адреса и идентификаторы передавать
 
-## Filmix account authentication
+- `url` — адрес страницы произведения для получения вариантов. Поля поиска используют `as: url`, чтобы адрес не обрезался как короткий текст.
+- `renderer_id` — идентификатор из списка DLNA. Интеграция передаёт его в `deviceId`. Tessera [относит поле device_id к цели действия HA](https://github.com/MaxGramser/homeassistant_espscreen/blob/c5c577c5ce6d692f9853019dac07d1d4027c1f60/screen_manager/app/plugins/answers.py#L67-L76), поэтому с панели нужен именно `renderer_id`.
+- `sourceUrl` — адрес выбранного видео. Интеграция копирует его в `mediaUrl` и возвращает панели короткий результат запуска. Для старых ответов она также понимает `playbackUrl`. Текущие обработчики фильма и серии возвращают `sourceUrl`.
+- В коде сохранён обработчик `GET` и `HEAD /api/filmix/stream/<token>` с поддержкой Range. При прямом запуске дополнение не создаёт такой токен.
 
-The add-on uses Filmix username/password authentication. Enter credentials in the add-on configuration page; they are passed to the backend as environment variables and are never sent to the Tessera browser UI. Set a long random `api_key` in the same options page: every control endpoint requires it in the `X-API-Key` header or as a Bearer token. `/api/health` is the only unauthenticated endpoint.
+### Диагностика
 
-- `GET /api/filmix/status` — reports whether credentials are configured and whether an in-memory session is active.
-- `POST /api/filmix/authenticate` — performs a fresh login against the configured Filmix base URL.
-- Authentication cookies are held in memory only. Restarting the add-on clears the session and a new login is required.
-- The API never returns the password or session cookies.
+`GET /api/health` доступен без ключа. Для управляющих запросов нужны `X-API-Key` или `Authorization: Bearer <ключ>`. Проверить настройку учётной записи можно через `GET /api/filmix/status`, повторить вход — через `POST /api/filmix/authenticate`. Сеанс подтверждается по cookies Filmix. Изменения разметки сайта или дополнительная проверка при входе могут повлиять на поиск и авторизацию.
 
-A successful login is confirmed by Filmix issuing both `dle_user_id` and `dle_password` session cookies. Some Filmix domains may present an anti-bot challenge or block automated login; in that case the add-on will report that authentication could not be confirmed. Do not paste credentials or cookies into GitHub issues.
+При ошибке `deviceId and mediaUrl are required` проверьте выбранное устройство, поле `renderer_id`, ответ `sourceUrl` и состав JSON на шаге `/api/dlna/play`. При успешном ответе без изображения проверьте состояние устройства и доступность видео для самого телевизора.
 
-## Development status
+Полный `source_url` доступен локально в журнале дополнения. Перед публикацией логов удаляйте ссылки с параметрами доступа, ключи, пароли, cookies и локальные адреса. Данные входа Filmix и ключ API не нужны в прошивке.
 
-Implemented in the current scaffold:
-1. Home Assistant add-on packaging and configuration.
-2. SSDP discovery and UPnP device description parsing.
-3. AVTransport SetAVTransportURI, Play, Pause, Stop, Resume and GetTransportInfo.
-4. Filmix username/password authentication endpoint.
-5. API-key protection for local control endpoints.
-
-Implemented: Filmix DLE search, movie source/quality discovery, series season/episode discovery, temporary local stream URLs with HTTP Range proxying, HTTP proxy support for Filmix and media upstream requests, UPnP AVTransport control, a Home Assistant service integration, and a Tessera screen plugin for movie/series search, episode selection, DLNA casting and transport controls. Still to implement: end-to-end hardware verification. The plugin and renderer have not yet been tested on the JC4880P443C.
-
-## Installation
-
-This repository contains the Home Assistant add-on, the `filmix_dlna` custom integration and the Tessera screen plugin. Treat the current release as beta until the automated checks and a real playback test on the target panel and TV have passed.
-
-## Configuration
-
-Set `public_base_url` to the LAN address the TV can reach, for example `http://192.168.1.20:8099`. Credentials and cookies must be entered in the add-on options, not committed to Git. Never publish Filmix cookies, passwords, or playback tokens.
+Справочные материалы — [Filmix API](https://github.com/Alexandr-Kravchuk/filmix), [установка и проверка плагинов Tessera](https://github.com/MaxGramser/tessera-plugins/blob/main/docs/TESTING.md).
