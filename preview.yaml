@@ -4,16 +4,20 @@ tiles:
     options: {}
 
 commands:
-  "call_service:filmix_dlna.command":
+  "call_service:filmix_dlna.search":
     results:
-      - { title: "The Matrix", url: "https://filmix.gg/123-matrix.html" }
-      - { title: "Interstellar", url: "https://filmix.gg/456-interstellar.html" }
-    title: "The Matrix"
+      - { title: "Dune", url: "https://filmix.gg/film/123-dune.html" }
+      - { title: "Dark", url: "https://filmix.gg/seria/456-dark.html" }
+  "call_service:filmix_dlna.command":
+    ok: true
+    title: "Filmix"
     options:
-      - translation: "Русский"
-        qualities: [480, 720, 1080]
-      - translation: "English"
+      - translation: "Original"
         qualities: [720, 1080]
+        seasons:
+          - season: 1
+            episodes:
+              - { episode: 1, qualities: [720, 1080] }
     devices:
       - { id: "uuid:preview-tv", name: "Living room TV" }
 

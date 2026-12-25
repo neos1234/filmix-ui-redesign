@@ -61,3 +61,51 @@ jobs:
         run: python -m pip install pyyaml
       - name: Check plugin
         run: python .tessera-plugins/tools/check.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/tessera-plugin"
+
+  panel:
+    name: Filmix JC4880P443 portrait firmware check
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test keypad, controls and DLNA target selection
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Icomponents/filmix tests/filmix_ui_test.cpp -o "$RUNNER_TEMP/filmix-ui-test"
+          "$RUNNER_TEMP/filmix-ui-test"
+          diff -r components/filmix tessera-plugin/components/filmix
+          diff -r translations tessera-plugin/translations
+          cmp CHANGELOG.md tessera-plugin/CHANGELOG.md
+          cmp preview.yaml tessera-plugin/preview.yaml
+          cmp plugin.yaml tessera-plugin/plugin.yaml
+          diff <(grep -v '^privacy:' tessera-plugin.yaml) <(grep -v '^privacy:' tessera-plugin/tessera-plugin.yaml)
+      - uses: actions/checkout@v4
+        with:
+          repository: MaxGramser/homeassistant_espscreen
+          ref: c5c577c5ce6d692f9853019dac07d1d4027c1f60
+          path: .tessera-core
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install ESPHome matching Tessera
+        run: python -m pip install esphome==2026.11.1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/esphome
+          key: filmix-esp32p4-${{ runner.os }}-2026.11.1-v1
+      - name: Compile ESP32-P4 v1.3 with Russian fonts and Filmix
+        run: bash scripts/check-panel.sh .tessera-core
+      - name: Package the plugin source without screen credentials
+        run: |
+          git archive --format=zip -o filmix-plugin.zip HEAD \
+            components/filmix translations plugin.yaml tessera-plugin.yaml preview.yaml \
+            README.md LICENSE CHANGELOG.md PROJECT.md REQUIREMENTS.md docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: filmix-plugin-source
+          path: filmix-plugin.zip
+          if-no-files-found: error

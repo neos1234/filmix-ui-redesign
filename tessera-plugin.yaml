@@ -1,5 +1,5 @@
 id: filmix
-version: 0.1.19
+version: 0.1.20
 api: "0.28"
 icon: movie-open
 maintainer: neos1234
@@ -7,7 +7,7 @@ license: MIT
 stage: beta
 topics: [media, tech]
 boards: any
-flash_kb: 16
+flash_kb: 48
 attributes: [cloud]
 privacy: https://github.com/neos1234/filmix-ui-redesign#privacy
 

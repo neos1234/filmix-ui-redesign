@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.20 - 2026-12-25
+- Build the Filmix card with Tessera theme roles and native LVGL controls for the JC4880P443 portrait display.
+- Use individual RU/EN keys, bounded result rows, paged selectors and an explicit choice between multiple TVs.
+- Keep the selected device and title on the player, guard against duplicate starts and discard stale replies.
+
 ## 0.1.19 - 2026-12-02
 - Apply the JC4880P443 portrait layout to the Tessera plugin source, with larger result rows and aligned keyboard touch areas.
 - Use Tessera theme color roles so the screen styling follows the active display theme.

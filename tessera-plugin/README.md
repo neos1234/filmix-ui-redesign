@@ -4,7 +4,7 @@
 
 Search Filmix on a Tessera touch panel, choose a movie or an episode, and play it on a DLNA television or projector. The Home Assistant integration asks the add-on for the selected video URL. The add-on sends that URL to the renderer, which fetches the media directly from the video host.
 
-> **Beta for the JC4880P443 portrait display (480 × 800).** Version 0.1.19 is present in the source. The [build review](../docs/CHECK-0.1.19.md) lists C++ issues to resolve before installing it on a screen.
+> **Filmix 0.1.20 beta · JC4880P443 portrait (480 × 800).** Install the plugin in Tessera and build for your own panel. The CI build uses disposable credentials and is never deployed. The downloadable archive contains plugin source only.
 
 ## Requirements
 
@@ -21,13 +21,13 @@ Search Filmix on a Tessera touch panel, choose a movie or an episode, and play i
 2. Copy `custom_components/filmix_dlna` into `/config/custom_components/filmix_dlna` and restart Home Assistant.
 3. Add the **Filmix DLNA** integration from Settings → Devices & services. Enter the add-on URL (for example `http://<HA-LAN-address>:8099`) and the same API key configured in the add-on.
 4. In Tessera open Plugins → Add with a link and add `https://github.com/neos1234/filmix-ui-redesign`.
-5. Select the target screen and the Filmix plugin. Once the build issues are resolved, build and install the firmware, then add the Filmix tile to a page.
+5. Select the target screen and the Filmix plugin. Build and install the firmware, then add the Filmix tile to a page.
 
 The API key is stored by Home Assistant in the integration config entry. It is not compiled into the screen firmware and is never sent to Filmix.
 
 ## Use
 
-Tap the Filmix tile. Search with the Russian or English on-screen keyboard, choose a movie or series, cycle through voice translation, season/episode (for series), quality and discovered DLNA renderers, then tap Play. If no TV is found, tap the TV row to retry DLNA discovery. After playback starts, use the Pause, Resume and Stop rows on the screen. Choosing New Search clears the previous query. The integration calls the add-on through the local network. The add-on can use an HTTP proxy for Filmix requests. SSDP and UPnP control stay on the LAN. The renderer needs its own access to the video host.
+Tap the Filmix tile. Search with the Russian or English on-screen keyboard, choose a movie or series, choose audio, season and episode (for series), quality and a DLNA renderer in the selectors, then tap Play. If no TV is found, tap the TV row to retry DLNA discovery. After playback starts, use the Pause/Resume toggle and Stop button. Choosing New Search clears the previous query. The integration calls the add-on through the local network. The add-on can use an HTTP proxy for Filmix requests. SSDP and UPnP control stay on the LAN. The renderer needs its own access to the video host.
 
 ## Privacy
 
