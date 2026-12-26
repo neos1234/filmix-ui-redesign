@@ -21,7 +21,7 @@ const fixture = createServer((req, res) => {
 fixture.listen(0,"127.0.0.1");
 await once(fixture,"listening");
 const origin = "http://127.0.0.1:" + fixture.address().port;
-const browser = new BrowserSession({ baseUrl: origin, proxyUrl: "", allowUnsandboxed: process.env.SMOKE_UNSANDBOXED === "true", log: console.log });
+const browser = new BrowserSession({ baseUrl: origin, proxyUrl: "", allowUnsandboxed: process.env.SMOKE_UNSANDBOXED === "true", debugStartup: true, log: console.log });
 try {
   await browser.start();
   for(let i=0;i<50 && !await browser.authenticated();i++) await sleep(200);

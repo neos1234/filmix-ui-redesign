@@ -1,4 +1,4 @@
-# Tessera Filmix DLNA — Chromium (0.4.33)
+# Tessera Filmix DLNA — Chromium (0.4.34)
 
 Для Raspberry Pi 5 (64-битная Home Assistant OS) и x86_64. Сборка содержит Chromium, TigerVNC и noVNC.
 

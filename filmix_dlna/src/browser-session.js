@@ -16,10 +16,11 @@ export function isChallenge(response) {
 }
 
 export class BrowserSession {
-  constructor({ baseUrl, proxyUrl, allowUnsandboxed = false, log = () => {} }) {
+  constructor({ baseUrl, proxyUrl, allowUnsandboxed = false, debugStartup = false, log = () => {} }) {
     this.origin = new URL(baseUrl).origin;
     this.proxyUrl = proxyUrl;
     this.allowUnsandboxed = allowUnsandboxed;
+    this.debugStartup = debugStartup;
     this.log = log;
     this.browser = null;
     this.page = null;
@@ -67,7 +68,8 @@ export class BrowserSession {
       const display = ":88";
       const env = {
         PATH: "/usr/local/bin:/usr/bin:/bin", HOME: profile, DISPLAY: display,
-        XAUTHORITY: authority, LANG: "C.UTF-8", XDG_RUNTIME_DIR: this.dir
+        XAUTHORITY: authority, LANG: "C.UTF-8", XDG_RUNTIME_DIR: this.dir,
+        XDG_CONFIG_HOME: path.join(profile, ".config"), XDG_CACHE_HOME: path.join(profile, ".cache")
       };
       await exec("xauth", ["-f", authority, "add", display, ".", randomBytes(16).toString("hex")], { uid: UID, gid: GID, env });
       const desktop = spawn("Xvnc", [
@@ -75,7 +77,7 @@ export class BrowserSession {
         "-nolisten", "tcp", "-rfbport", "-1", "-rfbunixpath", this.socketPath,
         "-rfbunixmode", "0600", "-SecurityTypes", "None", "-AlwaysShared",
         "-SendCutText=0", "-AcceptCutText=0", "-AcceptSetDesktopSize=0"
-      ], { uid: UID, gid: GID, env, stdio: "ignore" });
+      ], { uid: UID, gid: GID, env, stdio: this.debugStartup ? "inherit" : "ignore" });
       this.desktop = desktop;
       desktop.on("error", () => { this.state = "error"; });
       desktop.on("exit", () => {
@@ -92,13 +94,24 @@ export class BrowserSession {
         await sleep(100);
       }
 
+      // The socket may appear before the X server accepts authenticated clients.
+      // Verify the exact display and authority that Chromium will use.
+      for (let i=0; i<40; i++) {
+        try {
+          await exec("xset", ["q"], {uid:UID,gid:GID,env,timeout:1000});
+          break;
+        } catch (error) {
+          if (i===39) throw new Error("X11 display authentication failed: " + error.message.split("\n")[0]);
+          await sleep(100);
+        }
+      }
       const { default: puppeteer } = await import("puppeteer-core");
       const args = ["--window-size=1280,800", "--window-position=0,0", "--no-first-run"];
       if (this.proxyUrl) args.push("--proxy-server=" + this.proxyUrl);
       if (this.allowUnsandboxed) args.push("--no-sandbox");
       this.browser = await puppeteer.launch({
         executablePath: "/usr/local/bin/filmix-chromium", headless: false, pipe: true,
-        userDataDir: profile, defaultViewport: null, env, args, timeout: 25000
+        userDataDir: profile, defaultViewport: null, env, args, timeout: 25000, dumpio: this.debugStartup
       });
       const browser = this.browser;
       browser.on("disconnected", () => {

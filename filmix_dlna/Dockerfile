@@ -1,9 +1,9 @@
 ARG BUILD_FROM
 FROM ${BUILD_FROM}
 
-RUN apk add --no-cache nodejs npm chromium tigervnc xauth su-exec font-dejavu font-noto \
+RUN apk add --no-cache nodejs npm chromium tigervnc xauth xset su-exec font-dejavu font-noto \
     && addgroup -g 10001 filmix-browser \
-    && adduser -D -H -u 10001 -G filmix-browser filmix-browser \
+    && adduser -D -H -h /data/chromium -u 10001 -G filmix-browser filmix-browser \
     && mkdir -p /data /tmp/.X11-unix \
     && chmod 1777 /tmp/.X11-unix
 
