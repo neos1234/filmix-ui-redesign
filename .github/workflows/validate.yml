@@ -25,7 +25,7 @@ jobs:
           node-version: 24
       - name: Verify the two add-on directories are aligned
         run: |
-          for f in config.yaml package.json package-lock.json build.yaml Dockerfile run.sh browser-chromium.sh browser-smoke.mjs DOCS.md CHANGELOG.md; do
+          for f in config.yaml package.json package-lock.json Dockerfile run.sh browser-chromium.sh browser-smoke.mjs DOCS.md CHANGELOG.md; do
             cmp "filmix_dlna/$f" "addon/filmix_dlna/$f"
           done
           for f in start-addon.js start-addon.test.js browser-session.js browser-tickets.js browser-session.test.js filmix-auth.js server.js; do
@@ -47,7 +47,7 @@ jobs:
           ./node_modules/.bin/esbuild public/browser-entry.js --bundle --format=esm --outfile=public/browser-viewer.js
       - name: Build Home Assistant add-on image
         working-directory: filmix_dlna
-        run: docker build --build-arg BUILD_FROM=node:24-trixie-slim -t tessera-filmix-dlna:ci .
+        run: docker build -t tessera-filmix-dlna:ci .
       - name: Smoke test Chromium with its sandbox (Supervisor-style seccomp)
         id: sandbox
         continue-on-error: true
