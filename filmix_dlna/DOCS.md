@@ -1,6 +1,6 @@
-# Tessera Filmix DLNA — Chromium (0.4.35)
+# Tessera Filmix DLNA — Chromium (0.4.36)
 
-Для Raspberry Pi 5 (64-битная Home Assistant OS) и x86_64. Сборка содержит Chromium, TigerVNC и noVNC.
+Для Raspberry Pi 5 (64-битная Home Assistant OS) и x86_64. Сборка на Debian 13 содержит Chromium от Playwright, Xvfb, Fluxbox, TigerVNC и noVNC. Как и в Ozon Fresh Bridge, браузер работает в обычном графическом сеансе с постоянным профилем. Проверка сайта остаётся ручной; её успешное прохождение не гарантируется.
 
 ## Настройка
 

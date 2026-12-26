@@ -9,6 +9,27 @@ import { setTimeout as sleep } from "node:timers/promises";
 const exec = promisify(execFile);
 const UID = 10001, GID = 10001;
 const MAX_BODY = 8 * 1024 * 1024;
+
+function isRunning(child) {
+  return Boolean(child && child.exitCode === null && child.signalCode === null);
+}
+
+async function terminate(child) {
+  if (!isRunning(child)) return;
+  child.kill("SIGTERM");
+  for (let i = 0; i < 30 && isRunning(child); i++) await sleep(100);
+  if (isRunning(child)) child.kill("SIGKILL");
+}
+
+function browserProxy(proxyUrl) {
+  if (!proxyUrl) return undefined;
+  const url = new URL(proxyUrl);
+  return {
+    server: url.protocol + "//" + url.host,
+    ...(url.username ? { username: decodeURIComponent(url.username) } : {}),
+    ...(url.password ? { password: decodeURIComponent(url.password) } : {})
+  };
+}
 export const MANUAL_ACTION = "Filmix: откройте Chromium в веб-интерфейсе дополнения, обновите страницу при необходимости, пройдите проверку и войдите в аккаунт вручную.";
 export const CHALLENGE = "Filmix требует проверку Cloudflare. " + MANUAL_ACTION;
 export function isChallenge(response) {
@@ -22,9 +43,11 @@ export class BrowserSession {
     this.allowUnsandboxed = allowUnsandboxed;
     this.debugStartup = debugStartup;
     this.log = log;
-    this.browser = null;
+    this.context = null;
     this.page = null;
     this.desktop = null;
+    this.windowManager = null;
+    this.vnc = null;
     this.starting = null;
     this.dir = null;
     this.socketPath = null;
@@ -40,7 +63,7 @@ export class BrowserSession {
 
   async start() {
     if (this.starting) return this.starting;
-    if (this.browser?.connected && this.desktop?.exitCode === null && this.page && !this.page.isClosed()) return;
+    if (this.state === "running" && this.context && [this.desktop, this.windowManager, this.vnc].every(isRunning) && this.page && !this.page.isClosed()) return;
     this.starting = this.launch().finally(() => { this.starting = null; });
     return this.starting;
   }
@@ -72,56 +95,69 @@ export class BrowserSession {
         XDG_CONFIG_HOME: path.join(profile, ".config"), XDG_CACHE_HOME: path.join(profile, ".cache")
       };
       await exec("xauth", ["-f", authority, "add", display, ".", randomBytes(16).toString("hex")], { uid: UID, gid: GID, env });
-      const desktop = spawn("Xvnc", [
-        display, "-geometry", "1280x800", "-depth", "24", "-auth", authority,
-        "-nolisten", "tcp", "-rfbport", "-1", "-rfbunixpath", this.socketPath,
-        "-rfbunixmode", "0600", "-SecurityTypes", "None", "-AlwaysShared",
-        "-SendCutText=0", "-AcceptCutText=0", "-AcceptSetDesktopSize=0"
-      ], { uid: UID, gid: GID, env, stdio: this.debugStartup ? "inherit" : "ignore" });
-      this.desktop = desktop;
-      desktop.on("error", () => { this.state = "error"; });
-      desktop.on("exit", () => {
-        if (this.desktop === desktop) {
-          this.state = "error"; this.confirmed = false;
-          // Close Chromium if the display unexpectedly disappears.
-          this.browser?.close().catch(() => {});
-        }
-      });
-      for (let i = 0; i < 80; i++) {
-        if (desktop.exitCode !== null || this.state === "error") throw new Error("Xvnc failed to start");
-        if (await lstat(this.socketPath).then(s => s.isSocket(), () => false)) break;
-        if (i === 79) throw new Error("Browser desktop did not start");
-        await sleep(100);
-      }
+      const childOptions = { uid: UID, gid: GID, env, stdio: this.debugStartup ? "inherit" : "ignore" };
+      // The desktop stack matches the Ozon Fresh Bridge architecture.
+      this.desktop = spawn("Xvfb", [
+        display, "-screen", "0", "1366x900x24", "-auth", authority,
+        "-nolisten", "tcp", "-noreset"
+      ], childOptions);
+      this.watchDesktop("desktop", "Xvfb");
 
-      // The socket may appear before the X server accepts authenticated clients.
-      // Verify the exact display and authority that Chromium will use.
-      for (let i=0; i<40; i++) {
+      // Wait until an authenticated X11 client can connect to the display.
+      for (let i = 0; i < 80; i++) {
+        if (!isRunning(this.desktop) || this.state === "error") throw new Error("Xvfb failed to start");
         try {
-          await exec("xset", ["q"], {uid:UID,gid:GID,env,timeout:1000});
+          await exec("xset", ["q"], { uid: UID, gid: GID, env, timeout: 1000 });
           break;
-        } catch (error) {
-          if (i===39) throw new Error("X11 display authentication failed: " + error.message.split("\n")[0]);
+        } catch {
+          if (i === 79) throw new Error("Xvfb display did not become ready");
           await sleep(100);
         }
       }
-      const { default: puppeteer } = await import("puppeteer-core");
-      const args = ["--window-size=1280,800", "--window-position=0,0", "--no-first-run"];
-      if (this.proxyUrl) args.push("--proxy-server=" + this.proxyUrl);
-      if (this.allowUnsandboxed) args.push("--no-sandbox");
-      this.browser = await puppeteer.launch({
-        executablePath: "/usr/local/bin/filmix-chromium", headless: false, pipe: true,
-        userDataDir: profile, defaultViewport: null, env, args, timeout: 25000, dumpio: this.debugStartup
+      this.windowManager = spawn("fluxbox", ["-display", display], childOptions);
+      this.watchDesktop("windowManager", "Fluxbox");
+      // Scrape the private Xvfb display; expose only an authenticated Ingress
+      // viewer through the existing root-owned API and Unix-socket bridge.
+      this.vnc = spawn("X0tigervnc", [
+        "-display", display, "-rfbport", "-1", "-rfbunixpath", this.socketPath,
+        "-rfbunixmode", "0600", "-SecurityTypes", "None", "-AlwaysShared",
+        "-SendCutText=0", "-AcceptCutText=0"
+      ], childOptions);
+      this.watchDesktop("vnc", "TigerVNC");
+      for (let i = 0; i < 80; i++) {
+        if (![this.desktop, this.windowManager, this.vnc].every(isRunning) || this.state === "error") {
+          throw new Error("Desktop services failed to start");
+        }
+        if (await lstat(this.socketPath).then(s => s.isSocket(), () => false)) break;
+        if (i === 79) throw new Error("Local VNC socket did not become ready");
+        await sleep(100);
+      }
+
+      if (this.debugStartup) process.env.DEBUG ||= "pw:browser";
+      const { chromium } = await import("playwright");
+      const context = await chromium.launchPersistentContext(profile, {
+        executablePath: "/usr/local/bin/filmix-chromium",
+        headless: false, chromiumSandbox: !this.allowUnsandboxed, viewport: null,
+        env: { ...env, PLAYWRIGHT_CHROMIUM_EXECUTABLE: chromium.executablePath() },
+        proxy: browserProxy(this.proxyUrl),
+        args: ["--window-size=1366,900", "--window-position=0,0"],
+        timeout: 35000
       });
-      const browser = this.browser;
-      browser.on("disconnected", () => {
-        if (this.browser === browser) { this.state = "stopped"; this.confirmed = false; }
+      this.context = context;
+      context.on("close", () => {
+        if (this.context === context) {
+          if (this.state !== "error") this.state = "stopped";
+          this.confirmed = false;
+        }
       });
-      this.page = (await browser.pages())[0] || await browser.newPage();
+      if (![this.desktop, this.windowManager, this.vnc].every(isRunning) || this.state === "error") {
+        throw new Error("Desktop services stopped during Chromium launch");
+      }
+      this.page = context.pages()[0] || await context.newPage();
       const page = this.page;
       page.on("response", response => {
-        if (!response.request().isNavigationRequest() || response.frame() !== page.mainFrame()) return;
         try {
+          if (!response.request().isNavigationRequest() || response.frame() !== page.mainFrame()) return;
           if (new URL(response.url()).origin !== this.origin) return;
           if (response.headers()["cf-mitigated"] === "challenge" || response.status() === 403) {
             this.challenge = true; this.confirmed = false;
@@ -133,42 +169,51 @@ export class BrowserSession {
       // Show the real site. No challenge-solving automation, credential
       // injection, or retries. The user controls the browser through VNC.
       void page.goto(this.origin + "/", { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => {});
-      this.log("Chromium desktop started");
+      this.log("Chromium desktop started (Debian / Playwright / Xvfb / Fluxbox)");
     } catch (error) {
-      this.log("Chromium startup error:", String(error?.message || error).split("\n")[0]);
+      const message = String(error?.message || error);
+      this.log("Chromium startup error:", this.debugStartup ? message : message.split("\n")[0]);
       await this.stop();
       this.state = "error";
       throw new Error("Не удалось запустить Chromium. Проверьте журнал дополнения и поддержку изоляции Chromium.");
     }
   }
 
+  watchDesktop(field, label) {
+    const child = this[field];
+    const failed = () => {
+      if (this[field] !== child) return;
+      this.log(label + " terminated");
+      this.state = "error";
+      this.confirmed = false;
+      this.context?.close().catch(() => {});
+    };
+    child.on("error", failed);
+    child.on("exit", failed);
+  }
+
   async stop() {
     this.confirmed = false;
     this.challenge = false;
     this.checkedAt = null;
-    const browser = this.browser, desktop = this.desktop, dir = this.dir;
-    this.browser = null; this.page = null; this.desktop = null;
+    const { context, desktop, windowManager, vnc, dir } = this;
+    this.context = null; this.page = null; this.desktop = null;
+    this.windowManager = null; this.vnc = null;
     this.dir = null; this.socketPath = null; this.state = "stopped";
-    if (browser) {
-      await Promise.race([browser.close().catch(() => {}), sleep(5000)]);
-      const proc = browser.process();
-      if (proc?.exitCode === null) proc.kill("SIGKILL");
-    }
-    if (desktop?.exitCode === null) {
-      desktop.kill("SIGTERM");
-      for (let i = 0; i < 30 && desktop.exitCode === null && desktop.signalCode === null; i++) await sleep(100);
-      if (desktop.exitCode === null && desktop.signalCode === null) desktop.kill("SIGKILL");
-    }
+    if (context) await Promise.race([context.close().catch(() => {}), sleep(5000)]);
+    await terminate(vnc);
+    await terminate(windowManager);
+    await terminate(desktop);
     if (dir) await rm(dir, { recursive: true, force: true });
   }
 
   async authenticated() {
-    if (this.state !== "running" || !this.page || this.page.isClosed() || this.challenge) return false;
+    if (this.state !== "running" || !this.context || !this.page || this.page.isClosed() || this.challenge) return false;
     if (new URL(this.page.url()).origin !== this.origin) return false;
     // Inspect only the presence of Filmix's existing login cookies. Never
     // export cookies or clearance tokens into backend HTTP requests or logs.
     const host = new URL(this.origin).hostname;
-    const cookies = await this.page.cookies(this.origin + "/");
+    const cookies = await this.context.cookies(this.origin + "/");
     const names = new Set(cookies.filter(c => {
       const domain = c.domain.replace(/^\./, "");
       return (domain === host || (c.domain.startsWith(".") && host.endsWith("." + domain))) &&

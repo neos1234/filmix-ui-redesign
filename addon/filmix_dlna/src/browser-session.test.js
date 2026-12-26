@@ -8,10 +8,12 @@ const origin = "https://filmix.example";
 function session() {
   const b = new BrowserSession({ baseUrl: origin });
   b.state = "running";
+  b.context = {
+    cookies: async () => ["dle_user_id", "dle_password"].map(name =>
+      ({ name, value: "fixture", domain: "filmix.example", expires: -1 }))
+  };
   b.page = {
     isClosed: () => false, url: () => origin + "/",
-    cookies: async () => ["dle_user_id", "dle_password"].map(name =>
-      ({ name, value: "fixture", domain: "filmix.example", expires: -1 })),
     evaluate: async (_fn, args) => ({ status: 200, challenge: false, url: args.url, body: Buffer.from("ok").toString("base64") })
   };
   return b;
