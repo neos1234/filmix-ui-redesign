@@ -1,4 +1,5 @@
 import iconv from "iconv-lite";
+import { CHALLENGE, isChallenge } from "./browser-session.js";
 
 function cookiePair(line) {
   const first = String(line || "").split(";")[0];
@@ -14,7 +15,7 @@ function responseCookies(headers) {
 }
 
 export class FilmixAuthClient {
-  constructor({ baseUrl, login, password, fetchImpl = fetch }) {
+  constructor({ baseUrl, login, password, fetchImpl = fetch, browser = null }) {
     const parsed = new URL(baseUrl);
     if (!/^https?:$/.test(parsed.protocol) || !/(^|\.)filmix\./i.test(parsed.hostname)) {
       throw new Error("Filmix base URL must use an official Filmix host");
@@ -23,6 +24,7 @@ export class FilmixAuthClient {
     this.login = String(login || "").trim();
     this.password = String(password || "");
     this.fetchImpl = fetchImpl;
+    this.browser = browser;
     this.cookies = new Map();
     this.authenticated = false;
     this.lastCheckedAt = null;
@@ -49,6 +51,7 @@ export class FilmixAuthClient {
   }
 
   async request(url, options = {}) {
+    if (this.browser) return this.browser.request(url, options);
     const headers = new Headers(options.headers || {});
     headers.set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36");
     headers.set("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8");
@@ -59,6 +62,11 @@ export class FilmixAuthClient {
       signal: AbortSignal.timeout(20000),
       redirect: "follow"
     });
+    if (isChallenge(response)) {
+      this.authenticated = false;
+      await response.body?.cancel().catch(() => {});
+      throw new Error(CHALLENGE);
+    }
     this.updateCookies(response.headers);
     return response;
   }
@@ -165,6 +173,7 @@ export class FilmixAuthClient {
   }
 
   async ensureAuthenticated() {
+    if (this.browser) return this.browser.ensureAuthenticated();
     if (this.authenticated && this.hasAuthCookies()) return;
     if (!this.login || !this.password) {
       throw new Error("Filmix login and password are not configured in add-on settings");
@@ -173,6 +182,7 @@ export class FilmixAuthClient {
   }
 
   async authenticate(force = false) {
+    if (this.browser) return this.browser.confirm();
     if (this.authenticated && !force) {
       return { authenticated: true, checkedAt: this.lastCheckedAt };
     }
@@ -218,6 +228,11 @@ export class FilmixAuthClient {
   }
 
   async status() {
+    if (this.browser) return {
+      configured: true, mode: "chromium",
+      authenticated: this.browser.confirmed && await this.browser.authenticated().catch(() => false),
+      checkedAt: this.browser.checkedAt, browser: this.browser.status()
+    };
     return {
       configured: Boolean(this.login && this.password),
       authenticated: this.authenticated && this.hasAuthCookies(),

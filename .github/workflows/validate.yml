@@ -7,26 +7,63 @@ on:
 
 jobs:
   addon:
-    name: Node add-on syntax
-    runs-on: ubuntu-latest
+    name: Add-on and Chromium (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
+      - name: Verify the two add-on directories are aligned
+        run: |
+          for f in config.yaml package.json package-lock.json build.yaml Dockerfile run.sh browser-chromium.sh browser-smoke.mjs DOCS.md CHANGELOG.md; do
+            cmp "filmix_dlna/$f" "addon/filmix_dlna/$f"
+          done
+          for f in browser-session.js browser-tickets.js browser-session.test.js filmix-auth.js server.js; do
+            cmp "filmix_dlna/src/$f" "addon/filmix_dlna/src/$f"
+          done
+          cmp filmix_dlna/public/index.html addon/filmix_dlna/public/index.html
+          cmp filmix_dlna/public/browser-entry.js addon/filmix_dlna/public/browser-entry.js
       - name: Install dependencies
         working-directory: filmix_dlna
-        run: npm install --no-audit --no-fund
-      - name: Check JavaScript syntax
+        run: npm ci --no-audit --no-fund
+      - name: Check JavaScript and compile browser client
         working-directory: filmix_dlna
         run: |
           node --check src/server.js
           node --check src/filmix-auth.js
           node --check src/filmix-player.js
+          node --check src/browser-session.js
           npm test
-      - name: Build Home Assistant add-on image (amd64)
+          ./node_modules/.bin/esbuild public/browser-entry.js --bundle --format=esm --outfile=public/browser-viewer.js
+      - name: Build Home Assistant add-on image
         working-directory: filmix_dlna
-        run: docker build --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.19 -t tessera-filmix-dlna:ci .
+        run: docker build --build-arg BUILD_FROM=ghcr.io/home-assistant/base:3.24 -t tessera-filmix-dlna:ci .
+      - name: Smoke test Chromium with its sandbox
+        id: sandbox
+        continue-on-error: true
+        working-directory: filmix_dlna
+        run: |
+          docker run --rm --network none --entrypoint node \
+            -v "$PWD/browser-smoke.mjs:/app/browser-smoke.mjs:ro" \
+            tessera-filmix-dlna:ci /app/browser-smoke.mjs
+      - name: Test browser stack with local fixture if runner sandbox is unsupported
+        if: steps.sandbox.outcome == 'failure'
+        working-directory: filmix_dlna
+        run: |
+          echo "::warning::Chromium sandbox smoke test failed in the CI Docker environment; testing browser stack against an isolated local fixture only."
+          docker run --rm --network none --entrypoint node -e SMOKE_UNSANDBOXED=true \
+            -v "$PWD/browser-smoke.mjs:/app/browser-smoke.mjs:ro" \
+            tessera-filmix-dlna:ci /app/browser-smoke.mjs
 
   home-assistant-integration:
     name: Home Assistant integration syntax

@@ -1,11 +1,10 @@
 name: Tessera Filmix DLNA
-version: "0.4.32"
+version: "0.4.33"
 slug: tessera_filmix_dlna
 description: Filmix catalogue and DLNA playback service for Tessera
 url: https://github.com/neos1234/filmix-ui-redesign
 arch:
   - aarch64
-  - armv7
   - amd64
 startup: application
 boot: auto
@@ -28,6 +27,8 @@ options:
   public_base_url: ""
   http_proxy: "http://192.168.1.139:10808"
   api_key: ""
+  filmix_access_mode: chromium
+  browser_allow_unsandboxed: false
   log_level: info
 schema:
   filmix_base_url: str
@@ -36,4 +37,6 @@ schema:
   public_base_url: str
   http_proxy: str
   api_key: password
+  filmix_access_mode: list(chromium|http)
+  browser_allow_unsandboxed: bool
   log_level: list(trace|debug|info|warning|error)

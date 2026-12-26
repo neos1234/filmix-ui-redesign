@@ -64,6 +64,12 @@
     .api-output{margin-top:14px;border:1px solid #26334a;border-radius:11px;background:#0b1220;overflow:hidden}
     .api-output summary{padding:11px 13px;color:#aab4c6;font-size:11px;cursor:pointer}
     pre{margin:0;padding:0 13px 13px;white-space:pre-wrap;overflow-wrap:anywhere;color:#8fa1bd;font:11px/1.55 ui-monospace,SFMono-Regular,monospace;max-height:220px;overflow:auto}
+    .browser-dialog{width:min(96vw,1380px);max-width:96vw;max-height:96vh;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);overflow:auto}
+    .browser-dialog::backdrop{background:#000c}
+    .browser-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+    .browser-toolbar strong{margin-right:auto}
+    .browser-viewport{width:100%;height:min(68vh,780px);min-height:240px;background:#070a10;overflow:hidden;border-radius:8px}
+    .browser-status{font-size:13px;color:var(--muted);margin:10px 0 0;line-height:1.5}
     .footer{display:flex;justify-content:space-between;gap:12px;color:#647188;font-size:11px;margin-top:24px;padding:0 3px}
     @media(max-width:850px){.shell{padding:22px 18px 36px}.grid{grid-template-columns:1fr}.hero{padding:27px}.hero:after{right:4%;font-size:100px}}
     @media(max-width:520px){.shell{padding:17px 13px 28px}.topbar{margin-bottom:22px}.brand-name{font-size:18px}.status-pill{font-size:0;padding:10px}.status-pill .dot{width:8px;height:8px}.hero{padding:23px 20px;border-radius:18px}.hero:after{display:none}.panel{padding:18px;border-radius:16px}.input-row,.search-row{flex-direction:column}.input-row .btn,.search-row .btn{width:100%}.footer{flex-direction:column}}
@@ -113,7 +119,9 @@
           <div class="input-row"><input class="field" id="key" type="password" autocomplete="off" placeholder="Введите API-ключ"><button class="btn" id="save">Сохранить</button></div>
           <p class="key-note">Ключ хранится только в текущей вкладке браузера и используется для запросов к локальному API.</p>
           <div class="status-line"><span id="statusDot" class="dot"></span><span id="status">Проверка сервиса…</span></div>
-          <button class="btn secondary" id="auth" style="width:100%;margin-top:12px">Войти в аккаунт Filmix</button>
+          <button class="btn" id="browserOpen" style="width:100%;margin-top:12px">Открыть Chromium</button>
+          <p class="key-note" id="browserHint">Войдите на Filmix и пройдите проверку вручную в браузере дополнения. Для доступа откройте эту панель через Home Assistant.</p>
+          <button class="btn secondary" id="auth" style="width:100%;margin-top:9px">Подтвердить вход в Filmix</button>
         </section>
 
         <section class="panel">
@@ -129,6 +137,16 @@
     <footer class="footer"><span>FILMIX DLNA · Tessera</span><span>Локальная панель управления</span></footer>
   </main>
 
+  <dialog id="browserDialog" class="browser-dialog">
+    <div class="browser-toolbar">
+      <strong>Chromium · Filmix</strong>
+      <button class="btn small" id="browserConfirm">Проверка пройдена</button>
+      <button class="btn small secondary" id="browserHide">Свернуть</button>
+      <button class="btn small ghost" id="browserStop">Остановить браузер</button>
+    </div>
+    <div id="browserView" class="browser-viewport" aria-label="Экран Chromium"></div>
+    <p class="browser-status" id="browserStatus" role="status">Запускаем Chromium…</p>
+  </dialog>
   <script>
     const $=id=>document.getElementById(id);
     let apiKey=sessionStorage.getItem("filmixApiKey")||"";
@@ -183,8 +201,64 @@
       }
     }
     $("save").onclick=()=>{apiKey=$("key").value.trim();sessionStorage.setItem("filmixApiKey",apiKey);setStatus("Ключ сохранён в текущей вкладке.");};
-    $("health").onclick=()=>run(()=>api("api/health").then(d=>{setStatus("Сервис работает · версия "+d.version+" · прокси "+(d.httpProxyEnabled?"включён":"выключен"),"ok");return d}),null,"resultsRaw");
-    $("auth").onclick=()=>run(()=>api("api/filmix/authenticate",{method:"POST",body:"{}"}),null,"resultsRaw");
+    $("health").onclick=()=>run(()=>api("api/health").then(d=>{applyAccessMode(d.accessMode);setStatus("Сервис работает · версия "+d.version+" · прокси "+(d.httpProxyEnabled?"включён":"выключен"),"ok");return d}),null,"resultsRaw");
+    let rfb=null, accessMode="chromium", openingBrowser=false;
+    const dialog=$("browserDialog");
+    function browserMessage(message){$("browserStatus").textContent=message}
+    function disconnectViewer(){
+      const old=rfb;rfb=null;
+      if(old){try{old.disconnect()}catch{}}
+      $("browserView").replaceChildren();
+    }
+    function applyAccessMode(mode){
+      accessMode=mode||"http";
+      $("browserOpen").hidden=accessMode!=="chromium";
+      $("browserHint").hidden=accessMode!=="chromium";
+      $("auth").textContent=accessMode==="chromium"?"Подтвердить вход в Filmix":"Войти в аккаунт Filmix";
+    }
+    async function confirmFilmix(){
+      try{
+        const data=await api("api/filmix/authenticate",{method:"POST",body:"{}"});
+        setStatus(data.authenticated?"Вход в Filmix подтверждён":"Вход не подтверждён",data.authenticated?"ok":"bad");
+        browserMessage(data.authenticated?"Вход подтверждён. Можно свернуть браузер.":"Войдите в аккаунт Filmix.");
+        return data;
+      }catch(error){setStatus(error.message,"bad");browserMessage(error.message);return null}
+    }
+    $("auth").onclick=confirmFilmix;
+    $("browserConfirm").onclick=async()=>{
+      $("browserConfirm").disabled=true;
+      try{const data=await confirmFilmix();if(data?.authenticated)dialog.close()}
+      finally{$("browserConfirm").disabled=false}
+    };
+    $("browserOpen").onclick=async()=>{
+      if(openingBrowser)return;
+      openingBrowser=true;$("browserOpen").disabled=true;$("browserStop").disabled=true;
+      if(!dialog.open)dialog.showModal();
+      browserMessage("Запускаем Chromium… Первый запуск может занять до 40 секунд.");
+      try{
+        disconnectViewer();
+        const data=await api("api/browser/open",{method:"POST",body:"{}"});
+        if(!dialog.open)return;
+        const {default:RFB}=await import(new URL("browser-viewer.js",document.baseURI).href);
+        if(!dialog.open)return;
+        const url=new URL("api/browser/ws",document.baseURI);
+        url.protocol=url.protocol==="https:"?"wss:":"ws:";
+        url.searchParams.set("ticket",data.ticket);
+        const viewer=new RFB($("browserView"),url.href,{shared:true});
+        rfb=viewer;viewer.scaleViewport=true;viewer.resizeSession=false;
+        viewer.addEventListener("connect",()=>{if(rfb!==viewer)return;browserMessage("Пройдите проверку и войдите в аккаунт Filmix. Затем нажмите «Проверка пройдена».");viewer.focus()});
+        viewer.addEventListener("disconnect",()=>{if(rfb===viewer)browserMessage("Связь с экраном браузера закрыта. Сверните окно и откройте Chromium повторно.")});
+        viewer.addEventListener("securityfailure",()=>{if(rfb===viewer)browserMessage("Не удалось подключиться к экрану браузера.")});
+      }catch(error){browserMessage("Ошибка: "+error.message)}
+      finally{openingBrowser=false;$("browserOpen").disabled=false;$("browserStop").disabled=false}
+    };
+    $("browserHide").onclick=()=>dialog.close();
+    dialog.addEventListener("close",disconnectViewer);
+    $("browserStop").onclick=async()=>{
+      try{await api("api/browser/stop",{method:"POST",body:"{}"});dialog.close();setStatus("Chromium остановлен. Профиль сохранён.")}
+      catch(e){browserMessage(e.message)}
+    };
+    window.addEventListener("pagehide",disconnectViewer);
     async function search(){
       const q=$("query").value.trim();if(q.length<2){renderMessage("results","Введите минимум 2 символа.");return}
       $("search").disabled=true;$("search").textContent="Ищем…";
@@ -196,7 +270,7 @@
     $("query").addEventListener("keydown",event=>{if(event.key==="Enter")search()});
     $("discover").onclick=async()=>{const data=await run(()=>api("api/dlna/discover",{method:"POST",body:"{}"}),"devicesOut","devicesRaw");if(data)renderDevices(data)};
     $("devices").onclick=async()=>{const data=await run(()=>api("api/dlna/devices"),"devicesOut","devicesRaw");if(data)renderDevices(data)};
-    run(()=>api("api/health").then(d=>{setStatus("Сервис работает · версия "+d.version+" · прокси "+(d.httpProxyEnabled?"включён":"выключен"),"ok");return d}),null,"resultsRaw");
+    run(()=>api("api/health").then(d=>{applyAccessMode(d.accessMode);setStatus("Сервис работает · версия "+d.version+" · прокси "+(d.httpProxyEnabled?"включён":"выключен"),"ok");return d}),null,"resultsRaw");
     run(()=>api("api/dlna/devices"),"devicesOut","devicesRaw").then(data=>{if(data)renderDevices(data)});
   </script>
 </body>

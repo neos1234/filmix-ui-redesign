@@ -3,6 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
+import { readFileSync } from "node:fs";
+import { WebSocketServer, WebSocket } from "ws";
+import { BrowserSession } from "./browser-session.js";
+import { BrowserTickets } from "./browser-tickets.js";
 import ssdpPackage from "node-ssdp";
 const { Client: SsdpClient } = ssdpPackage;
 import { ProxyAgent } from "undici";
@@ -10,6 +14,7 @@ import { FilmixAuthClient } from "./filmix-auth.js";
 import { getMovieTitle, getMovieCandidates, listMovieOptions, chooseMovieVariant, getSeriesOptions, resolveSeriesEpisode, inferMimeType } from "./filmix-player.js";
 
 const app = express();
+const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const port = Number(process.env.PORT || 8099);
 const logLevel = process.env.LOG_LEVEL || "info";
 const renderers = new Map();
@@ -38,12 +43,25 @@ function createPlaybackUrl(req, mediaUrl, referer) {
   filmixStreams.set(token, { mediaUrl, referer, mimeType: inferMimeType(mediaUrl), expiresAt: Date.now() + FILMIX_STREAM_TTL_MS });
   return publicBaseUrl(req) + "/api/filmix/stream/" + token;
 }
+const accessMode = process.env.FILMIX_ACCESS_MODE || "chromium";
+const browser = new BrowserSession({
+  baseUrl: process.env.FILMIX_BASE_URL || "https://filmix.gg", proxyUrl,
+  allowUnsandboxed: process.env.BROWSER_ALLOW_UNSANDBOXED === "true", log
+});
+const tickets = new BrowserTickets();
+const browserWs = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024, perMessageDeflate: false });
 const filmixAuth = new FilmixAuthClient({
   baseUrl: process.env.FILMIX_BASE_URL || "https://filmix.gg",
   login: process.env.FILMIX_LOGIN,
   password: process.env.FILMIX_PASSWORD,
-  fetchImpl: upstreamFetch
+  fetchImpl: upstreamFetch,
+  browser: accessMode === "chromium" ? browser : null
 });
+
+const playlistFetch = (url, options) => {
+  if (accessMode === "chromium" && new URL(url).origin === browser.origin) return browser.request(url, options);
+  return upstreamFetch(url, options);
+};
 
 app.use(express.json({ limit: "256kb" }));
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
@@ -229,11 +247,39 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     service: "tessera-filmix-dlna",
-    version: "0.4.29",
+    version,
+    accessMode,
     rendererCount: renderers.size,
     httpProxyEnabled: Boolean(proxyAgent),
-    filmixConfigured: Boolean(process.env.FILMIX_LOGIN && process.env.FILMIX_PASSWORD)
+    filmixConfigured: accessMode === "chromium" || Boolean(process.env.FILMIX_LOGIN && process.env.FILMIX_PASSWORD)
   });
+});
+
+// Browser control is available through authenticated Home Assistant Ingress only.
+function isIngress(req) {
+  return String(req.socket.remoteAddress || "").replace(/^::ffff:/, "") === "172.30.32.2";
+}
+app.use("/api/browser", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isIngress(req)) return res.status(403).json({ error: "Откройте веб-интерфейс дополнения через Home Assistant." });
+  next();
+});
+app.get("/api/browser/status", (_req, res) => res.json(browser.status()));
+app.post("/api/browser/open", async (_req, res) => {
+  try {
+    await browser.start();
+    if (browser.state !== "running") throw new Error("Chromium ещё не запущен.");
+    res.json({ ticket: tickets.issue(), ...browser.status() });
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
+});
+app.post("/api/browser/stop", async (_req, res) => {
+  if (browser.starting) return res.status(409).json({ error: "Дождитесь запуска Chromium." });
+  tickets.clear();
+  for (const client of browserWs.clients) client.terminate();
+  await browser.stop();
+  res.json(browser.status());
 });
 
 app.get("/api/filmix/status", async (_req, res) => {
@@ -335,7 +381,7 @@ app.get("/api/filmix/series", async (req, res) => {
   const pageUrl = String(req.query.url || "");
   try {
     const playerData = await filmixAuth.getPlayerDataForUrl(pageUrl);
-    const options = await getSeriesOptions(playerData, upstreamFetch);
+    const options = await getSeriesOptions(playerData, playlistFetch);
     res.setHeader("Cache-Control", "no-store");
     res.json({ url: pageUrl, title: getMovieTitle(playerData), options });
   } catch (error) {
@@ -355,7 +401,7 @@ app.post("/api/filmix/play-episode", async (req, res) => {
   }
   try {
     const playerData = await filmixAuth.getPlayerDataForUrl(pageUrl);
-    const selected = await resolveSeriesEpisode(playerData, { season, episode, quality, translation }, upstreamFetch);
+    const selected = await resolveSeriesEpisode(playerData, { season, episode, quality, translation }, playlistFetch);
     if (!selected?.variant?.url) return res.status(404).json({ error: "Requested series episode or quality is not available" });
     log("Filmix episode original source URL selected for direct DLNA playback: " + selected.variant.url);
     log("Filmix episode direct source ready: host=" + new URL(selected.variant.url).host +
@@ -654,13 +700,47 @@ ssdp.on("response", (headers) => {
   }).catch((error) => log("Device description unavailable for", id, error.message));
 });
 
-app.listen(port, "0.0.0.0", () => {
+const httpServer = app.listen(port, "0.0.0.0", () => {
   log("HTTP API listening on :" + port);
   discoverRenderers();
 });
 
-process.on("SIGTERM", () => {
+httpServer.on("upgrade", (req, socket, head) => {
+  let target;
+  try { target = new URL(req.url, "http://localhost"); } catch { socket.destroy(); return; }
+  if (target.pathname !== "/api/browser/ws" || !apiKey || !isIngress(req) ||
+      browser.state !== "running" || !tickets.consume(target.searchParams.get("ticket"))) {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    return;
+  }
+  // At most one authenticated viewer. The VNC server has no TCP listener.
+  for (const client of browserWs.clients) client.terminate();
+  browserWs.handleUpgrade(req, socket, head, ws => {
+    let vnc;
+    try { vnc = browser.connectDesktop(); }
+    catch { ws.terminate(); return; }
+    const finish = () => { vnc.destroy(); ws.terminate(); };
+    ws.on("error", finish); ws.on("close", finish);
+    vnc.on("error", finish); vnc.on("close", finish);
+    ws.on("message", (data, binary) => {
+      if (!binary || vnc.writableLength > 4 * 1024 * 1024) return finish();
+      vnc.write(data);
+    });
+    vnc.on("data", data => {
+      if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 8 * 1024 * 1024) return finish();
+      ws.send(data, { binary: true }, error => { if (error) finish(); });
+    });
+  });
+});
+
+process.on("SIGTERM", async () => {
   try { ssdp.stop(); } catch {}
+  tickets.clear();
+  for (const client of browserWs.clients) client.terminate();
+  const forceExit = setTimeout(() => process.exit(0), 12000);
+  forceExit.unref();
+  await browser.starting?.catch(() => {});
+  await browser.stop().catch(() => {});
   if (proxyAgent) proxyAgent.close().catch(() => {});
   process.exit(0);
 });
