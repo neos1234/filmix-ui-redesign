@@ -67,7 +67,7 @@ export class BrowserSession {
       // remote debugging port is exposed, even with host_network enabled.
       const display = ":88";
       const env = {
-        PATH: "/usr/local/bin:/usr/bin:/bin", HOME: profile, DISPLAY: display,
+        PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", HOME: profile, DISPLAY: display,
         XAUTHORITY: authority, LANG: "C.UTF-8", XDG_RUNTIME_DIR: this.dir,
         XDG_CONFIG_HOME: path.join(profile, ".config"), XDG_CACHE_HOME: path.join(profile, ".cache")
       };
