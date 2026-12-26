@@ -48,12 +48,14 @@ jobs:
       - name: Build Home Assistant add-on image
         working-directory: filmix_dlna
         run: docker build --build-arg BUILD_FROM=ghcr.io/home-assistant/base:3.24 -t tessera-filmix-dlna:ci .
-      - name: Smoke test Chromium with its sandbox
+      - name: Smoke test Chromium with its sandbox (Supervisor-style seccomp)
         id: sandbox
         continue-on-error: true
         working-directory: filmix_dlna
         run: |
-          docker run --rm --network none --entrypoint node \
+          # Supervisor uses seccomp=unconfined for app containers. Keep Chromium's
+          # own sandbox enabled and use a network-isolated local test fixture.
+          docker run --rm --network none --security-opt seccomp=unconfined --entrypoint node \
             -v "$PWD/browser-smoke.mjs:/app/browser-smoke.mjs:ro" \
             tessera-filmix-dlna:ci /app/browser-smoke.mjs
       - name: Test browser stack with local fixture if runner sandbox is unsupported
