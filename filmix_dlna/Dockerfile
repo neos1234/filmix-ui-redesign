@@ -1,5 +1,4 @@
-ARG BUILD_FROM=node:24-trixie-slim
-FROM ${BUILD_FROM}
+FROM node:24-trixie-slim
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-browsers
 RUN apt-get update && apt-get install -y --no-install-recommends \
